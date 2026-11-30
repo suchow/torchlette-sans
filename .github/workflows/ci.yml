@@ -1,5 +1,5 @@
-# Disposable Regular-only 95-percent width refinement. Do not merge this workflow.
-name: regular-width-refinement
+# Disposable fourteen-style 95-percent width study. Do not merge this workflow.
+name: family-width-refinement
 on:
   pull_request:
     branches: [main]
@@ -11,20 +11,22 @@ concurrency:
 jobs:
   check:
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
           cache-dependency-glob: source/Makefile
-      - name: Build Regular control and 95-percent width refinement
+      - name: Build fourteen style controls and 95-percent trials
         run: |
           cd source
-          make MODULES=none build/TorchletteSans-Regular.ttf
-          uv run -q --no-project --python 3.12 --with fonttools==4.68.0 --with skia-pathops==0.9.2 python width_trial.py build/TorchletteSans-Regular.ttf build/width-refinement
+          for style in Light Regular Medium SemiBold Bold ExtraBold Black LightItalic Italic MediumItalic SemiBoldItalic BoldItalic ExtraBoldItalic BlackItalic; do
+            make MODULES=none build/TorchletteSans-${style}.ttf
+            uv run -q --no-project --python 3.12 --with fonttools==4.68.0 --with skia-pathops==0.9.2 python width_trial.py build/TorchletteSans-${style}.ttf build/width-refinement/${style} ${style}
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: regular-width-refinement
+          name: family-width-refinement
           path: source/build/width-refinement/
           if-no-files-found: error

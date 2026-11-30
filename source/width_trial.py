@@ -43,7 +43,7 @@ def stem_at_baseline(font, name):
 
 def condensed_path(p, stem, scale):
     correction = (1 - scale) * stem
-    stretch = max(1, Y_STRETCH * (1 - scale) / 0.15)
+    stretch = max(1, Y_STRETCH * (1 - scale) / 0.15, correction / 0.8)
     q = pathops.Path()
     p.draw(TransformPen(q.getPen(),
                         (scale, 0, 0, stretch, correction / 2, 0)))
@@ -89,6 +89,12 @@ def place_latin_accents(control, trial, changed, scale, stem):
                 continue
             for name, record in zip(subtable.MarkCoverage.glyphs, subtable.MarkArray.MarkRecord):
                 marks.setdefault(name, (record.MarkAnchor.XCoordinate, record.MarkAnchor.YCoordinate))
+    # Stacked Latin marks have dedicated composite helpers without GPOS entries.
+    for name in control.getGlyphOrder():
+        if name.endswith('.mark.latin_gaps'):
+            glyph = control['glyf'][name]
+            glyph.recalcBounds(control['glyf'])
+            marks.setdefault(name, ((glyph.xMin + glyph.xMax) / 2, 0))
     correction = (1 - scale) * stem
     added = []
     progress = True
@@ -272,7 +278,8 @@ def build_trial(control, scale, stems):
     seen = set()
     inputs = [(char, cmap.get(ord(char)), stems['capital'] if char.isupper() else stems['figure'] if char in FIGURES else stems['lowercase'])
               for char in LETTERS + FIGURES + PUNCTUATION]
-    inputs += [(name, name, stems['lowercase']) for name in latin_ligatures(control)]
+    ligatures = set(latin_ligatures(control))
+    inputs += [(name, name, stems['lowercase']) for name in sorted(ligatures)]
     for char, name, stem in inputs:
         if name is None:
             raise ValueError(f'Missing trial input U+{ord(char):04X}')
@@ -281,6 +288,13 @@ def build_trial(control, scale, stems):
         seen.add(name)
         p = path_of(control, name)
         q, correction = condensed_path(p, stem, scale)
+        compensation = 1.0
+        if name in ligatures:
+            for factor in (1.0, 0.5, 0.25, 0.125, 0.0625):
+                q, correction = condensed_path(p, stem * factor, scale)
+                compensation = factor
+                if len(list(q.contours)) == len(list(p.contours)):
+                    break
         pen = TTGlyphPen(None)
         q.draw(Cu2QuPen(pen, 1.0, reverse_direction=True))
         glyph = pen.glyph(dropImpliedOnCurves=True)
@@ -295,7 +309,8 @@ def build_trial(control, scale, stems):
         trial['hmtx'][name] = (advance, glyph.xMin)
         report['glyphs'].append({'character': char, 'glyph': name,
                                 'advance_before': control['hmtx'][name][0],
-                                'advance_after': advance})
+                                'advance_after': advance,
+                                'stem_compensation': compensation})
     adjusted = set(seen)
     report['accented_composites'] = place_latin_accents(control, trial, adjusted, scale, stems['lowercase'])
     missing = []
@@ -322,7 +337,7 @@ def build_trial(control, scale, stems):
     return trial, report
 
 
-def main(source, output):
+def main(source, output, style="Regular"):
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
     control = TTFont(source)
@@ -333,13 +348,14 @@ def main(source, output):
     stems = {'capital': stem_at_baseline(control, cmap[ord('H')]),
              'lowercase': stem_at_baseline(control, cmap[ord('l')]),
              'figure': zero[1][0] - zero[0][0]}
-    label(control, 'Torchlette Sans Width Control', 'TorchletteSans-WidthControl')
+    label(control, f'Torchlette Sans {style} Width Control', f'TorchletteSans-{style}WidthControl')
     control.save(output / 'TorchletteSans-Regular-Control.ttf')
     manifest = [{'scale': 1.0, 'file': 'TorchletteSans-Regular-Control.ttf'}]
     for scale in SCALES:
         trial, report = build_trial(control, scale, stems)
         code = round(scale * 1000)
         name = f'TorchletteSans-Regular-Width{code}.ttf'
+        label(trial, f'Torchlette Sans {style} Width {code} Trial', f'TorchletteSans-{style}Width{code}Trial')
         trial.save(output / name)
         (output / f'width{code}.json').write_text(json.dumps(report, indent=2) + '\n')
         manifest.append({'scale': scale, 'file': name})
@@ -348,6 +364,6 @@ def main(source, output):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 3:
-        raise SystemExit('usage: width_trial.py SOURCE.ttf NEW_OUTPUT_DIRECTORY')
+    if len(sys.argv) not in (3, 4):
+        raise SystemExit('usage: width_trial.py SOURCE.ttf NEW_OUTPUT_DIRECTORY [STYLE]')
     main(*sys.argv[1:])
