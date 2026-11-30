@@ -77,6 +77,9 @@ def label(font, family, postscript):
 def place_latin_accents(control, trial, changed, scale, stem):
     """Follow changed Latin bases through mark composites and GPOS base anchors."""
     marks = {}
+    latin = {name for cp, name in control.getBestCmap().items()
+             if 'LATIN' in unicodedata.name(chr(cp), '')}
+    latin.add('i.loclTRK')
     for lookup in control['GPOS'].table.LookupList.Lookup:
         for subtable in lookup.SubTable:
             kind = lookup.LookupType
@@ -92,7 +95,7 @@ def place_latin_accents(control, trial, changed, scale, stem):
     while progress:
         progress = False
         for name in control.getGlyphOrder():
-            if name in changed:
+            if name in changed or name not in latin:
                 continue
             original = control['glyf'][name]
             if not original.isComposite() or len(original.components) < 2:
@@ -126,6 +129,54 @@ def place_latin_accents(control, trial, changed, scale, stem):
                         if anchor is not None:
                             anchor.XCoordinate = round(anchor.XCoordinate * scale + correction / 2)
     return added
+
+
+def preserve_unadjusted_composites(control, trial, changed):
+    """Retain original outlines for composites outside the adjusted Latin set."""
+    dependency = {}
+    clones = {}
+
+    def affected(name):
+        if name in dependency:
+            return dependency[name]
+        glyph = control['glyf'][name]
+        result = name in changed or (glyph.isComposite() and any(affected(c.glyphName) for c in glyph.components))
+        dependency[name] = result
+        return result
+
+    def original_copy(name):
+        if name in clones:
+            return clones[name]
+        target = name + '.widthcontrol'
+        if target in trial.getGlyphOrder():
+            raise ValueError(f'Control glyph collision: {target}')
+        glyph = copy.deepcopy(control['glyf'][name])
+        if glyph.isComposite():
+            for component in glyph.components:
+                if affected(component.glyphName):
+                    component.glyphName = original_copy(component.glyphName)
+        trial['glyf'][target] = glyph
+        trial['hmtx'][target] = control['hmtx'][name]
+        trial.setGlyphOrder(trial.getGlyphOrder() + [target])
+        clones[name] = target
+        return target
+
+    protected = []
+    for name in control.getGlyphOrder():
+        if name in changed or not control['glyf'][name].isComposite():
+            continue
+        glyph = copy.deepcopy(control['glyf'][name])
+        touched = False
+        for component in glyph.components:
+            if affected(component.glyphName):
+                component.glyphName = original_copy(component.glyphName)
+                touched = True
+        if touched:
+            trial['glyf'][name] = glyph
+            trial['hmtx'][name] = control['hmtx'][name]
+            glyph.recalcBounds(trial['glyf'])
+            protected.append(name)
+    return protected
 
 
 def build_trial(control, scale, stems):
@@ -170,6 +221,7 @@ def build_trial(control, scale, stems):
             missing.append(name)
     if missing:
         raise ValueError(f'Unadjusted canonical Latin accents: {missing}')
+    report['protected_composites'] = preserve_unadjusted_composites(control, trial, adjusted)
     # Word spaces follow the selected width without ink expansion.
     report['spaces'] = []
     for name in sorted({cmap[cp] for cp in (0x20, 0xA0) if cp in cmap}):
