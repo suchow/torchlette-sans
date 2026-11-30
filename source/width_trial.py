@@ -9,6 +9,7 @@ Both output fonts are unhinted for a consistent comparison. No width axis is add
 import copy
 import json
 import sys
+import unicodedata
 from pathlib import Path
 
 import pathops
@@ -17,9 +18,9 @@ from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.pens.cu2quPen import Cu2QuPen
 
-SCALES = (0.975, 0.95, 0.925, 0.90, 0.875, 0.85)
+SCALES = (0.95,)
 Y_STRETCH = 16
-LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzıȷ'
 FIGURES = '0123456789'
 PUNCTUATION = '.,:;!?-–—()[]{}“”‘’"\'…/\\%&@#*+=<>'
 
@@ -73,6 +74,60 @@ def label(font, family, postscript):
             record.string = value.encode(record.getEncoding())
 
 
+def place_latin_accents(control, trial, changed, scale, stem):
+    """Follow changed Latin bases through mark composites and GPOS base anchors."""
+    marks = {}
+    for lookup in control['GPOS'].table.LookupList.Lookup:
+        for subtable in lookup.SubTable:
+            kind = lookup.LookupType
+            if kind == 9:
+                kind, subtable = subtable.ExtensionLookupType, subtable.ExtSubTable
+            if kind != 4:
+                continue
+            for name, record in zip(subtable.MarkCoverage.glyphs, subtable.MarkArray.MarkRecord):
+                marks.setdefault(name, (record.MarkAnchor.XCoordinate, record.MarkAnchor.YCoordinate))
+    correction = (1 - scale) * stem
+    added = []
+    progress = True
+    while progress:
+        progress = False
+        for name in control.getGlyphOrder():
+            if name in changed:
+                continue
+            original = control['glyf'][name]
+            if not original.isComposite() or len(original.components) < 2:
+                continue
+            base, *accents = original.components
+            if base.glyphName not in changed or any(c.glyphName not in marks for c in accents):
+                continue
+            if any(hasattr(c, 'transform') for c in original.components):
+                continue
+            glyph = trial['glyf'][name]
+            glyph.components[0].x = round(base.x * scale)
+            for component, source in zip(glyph.components[1:], accents):
+                anchor_x, _ = marks[source.glyphName]
+                component.x = round((source.x + anchor_x) * scale + correction / 2 - anchor_x)
+            glyph.recalcBounds(trial['glyf'])
+            advance = round(control['hmtx'][name][0] * scale + correction)
+            trial['hmtx'][name] = (advance, glyph.xMin)
+            changed.add(name)
+            added.append(name)
+            progress = True
+    for lookup in trial['GPOS'].table.LookupList.Lookup:
+        for subtable in lookup.SubTable:
+            kind = lookup.LookupType
+            if kind == 9:
+                kind, subtable = subtable.ExtensionLookupType, subtable.ExtSubTable
+            if kind != 4:
+                continue
+            for name, record in zip(subtable.BaseCoverage.glyphs, subtable.BaseArray.BaseRecord):
+                if name in changed:
+                    for anchor in record.BaseAnchor:
+                        if anchor is not None:
+                            anchor.XCoordinate = round(anchor.XCoordinate * scale + correction / 2)
+    return added
+
+
 def build_trial(control, scale, stems):
     trial = copy.deepcopy(control)
     cmap = trial.getBestCmap()
@@ -104,6 +159,24 @@ def build_trial(control, scale, stems):
         report['glyphs'].append({'character': char, 'glyph': name,
                                 'advance_before': control['hmtx'][name][0],
                                 'advance_after': advance})
+    adjusted = set(seen)
+    report['accented_composites'] = place_latin_accents(control, trial, adjusted, scale, stems['lowercase'])
+    missing = []
+    for cp, name in cmap.items():
+        decomposition = unicodedata.normalize('NFD', chr(cp))
+        if (len(decomposition) > 1 and decomposition[0] in LETTERS
+                and all(unicodedata.combining(ch) for ch in decomposition[1:])
+                and name not in adjusted):
+            missing.append(name)
+    if missing:
+        raise ValueError(f'Unadjusted canonical Latin accents: {missing}')
+    # Word spaces follow the selected width without ink expansion.
+    report['spaces'] = []
+    for name in sorted({cmap[cp] for cp in (0x20, 0xA0) if cp in cmap}):
+        advance, bearing = control['hmtx'][name]
+        trial['hmtx'][name] = (round(advance * scale), bearing)
+        report['spaces'].append({'glyph': name, 'advance_before': advance,
+                                 'advance_after': trial['hmtx'][name][0]})
     trial['OS/2'].usWidthClass = 5 if scale >= 0.95 else 4 if scale >= 0.875 else 3
     code = round(scale * 1000)
     label(trial, f'Torchlette Sans Width {code} Trial', f'TorchletteSans-Width{code}Trial')
