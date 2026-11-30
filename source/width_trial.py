@@ -310,7 +310,8 @@ def build_trial(control, scale, stems):
         report['glyphs'].append({'character': char, 'glyph': name,
                                 'advance_before': control['hmtx'][name][0],
                                 'advance_after': advance,
-                                'stem_compensation': compensation})
+                                'stem_compensation': compensation,
+                                'vertical_stretch_used': max(1, Y_STRETCH * (1 - scale) / 0.15, correction / 0.8)})
     adjusted = set(seen)
     report['accented_composites'] = place_latin_accents(control, trial, adjusted, scale, stems['lowercase'])
     missing = []
@@ -330,6 +331,7 @@ def build_trial(control, scale, stems):
         trial['hmtx'][name] = (round(advance * scale), bearing)
         report['spaces'].append({'glyph': name, 'advance_before': advance,
                                  'advance_after': trial['hmtx'][name][0]})
+    report['vertical_stretch'] = max(g['vertical_stretch_used'] for g in report['glyphs'])
     report['kern_corrections'] = refine_kerning(control, trial, adjusted, scale)
     trial['OS/2'].usWidthClass = 5 if scale >= 0.95 else 4 if scale >= 0.875 else 3
     code = round(scale * 1000)
@@ -349,12 +351,13 @@ def main(source, output, style="Regular"):
              'lowercase': stem_at_baseline(control, cmap[ord('l')]),
              'figure': zero[1][0] - zero[0][0]}
     label(control, f'Torchlette Sans {style} Width Control', f'TorchletteSans-{style}WidthControl')
-    control.save(output / 'TorchletteSans-Regular-Control.ttf')
-    manifest = [{'scale': 1.0, 'file': 'TorchletteSans-Regular-Control.ttf'}]
+    control_name = f'TorchletteSans-{style}-Control.ttf'
+    control.save(output / control_name)
+    manifest = [{'scale': 1.0, 'file': control_name}]
     for scale in SCALES:
         trial, report = build_trial(control, scale, stems)
         code = round(scale * 1000)
-        name = f'TorchletteSans-Regular-Width{code}.ttf'
+        name = f'TorchletteSans-{style}-Width{code}.ttf'
         label(trial, f'Torchlette Sans {style} Width {code} Trial', f'TorchletteSans-{style}Width{code}Trial')
         trial.save(output / name)
         (output / f'width{code}.json').write_text(json.dumps(report, indent=2) + '\n')
