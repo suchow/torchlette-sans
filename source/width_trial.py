@@ -183,20 +183,102 @@ def preserve_unadjusted_composites(control, trial, changed):
     return protected
 
 
+def latin_ligatures(font):
+    """Collect the existing standard ligature outputs for the Latin trial."""
+    table = font['GSUB'].table
+    indices = {i for record in table.FeatureList.FeatureRecord if record.FeatureTag == 'liga'
+               for i in record.Feature.LookupListIndex}
+    outputs = set()
+    for index in sorted(indices):
+        lookup = table.LookupList.Lookup[index]
+        for subtable in lookup.SubTable:
+            kind = lookup.LookupType
+            if kind == 7:
+                kind, subtable = subtable.ExtensionLookupType, subtable.ExtSubTable
+            if kind == 4:
+                outputs.update(lig.LigGlyph for items in subtable.ligatures.values() for lig in items)
+    return sorted(outputs)
+
+
+def refine_kerning(control, trial, changed, scale):
+    """Append advance corrections only for pairs inside the adjusted glyph set."""
+    from fontTools.otlLib.builder import buildPairPosGlyphs, buildLookup
+    from fontTools.ttLib.tables.otBase import ValueRecord
+    table = control['GPOS'].table
+    indices = sorted({i for record in table.FeatureList.FeatureRecord if record.FeatureTag == 'kern'
+                      for i in record.Feature.LookupListIndex})
+    lookups = []
+    for index in indices:
+        subtables = []
+        for subtable in table.LookupList.Lookup[index].SubTable:
+            kind = table.LookupList.Lookup[index].LookupType
+            if kind == 9:
+                kind, subtable = subtable.ExtensionLookupType, subtable.ExtSubTable
+            if kind != 2:
+                raise ValueError('Width trial requires pair-positioning kern lookups')
+            if subtable.ValueFormat1 & ~4 or subtable.ValueFormat2:
+                raise ValueError('Width trial requires XAdvance-only kerning')
+            if subtable.Format == 1:
+                pairs = {left: {record.SecondGlyph: record for record in pairset.PairValueRecord}
+                         for left, pairset in zip(subtable.Coverage.glyphs, subtable.PairSet)}
+                subtables.append((1, pairs))
+            else:
+                subtables.append((2, (set(subtable.Coverage.glyphs), subtable)))
+        lookups.append(subtables)
+    def advance(left, right):
+        total = 0
+        for subtables in lookups:
+            for kind, data in subtables:
+                if kind == 1:
+                    record = data.get(left, {}).get(right)
+                    if record is None:
+                        continue
+                else:
+                    coverage, subtable = data
+                    if left not in coverage:
+                        continue
+                    first = subtable.ClassDef1.classDefs.get(left, 0)
+                    second = subtable.ClassDef2.classDefs.get(right, 0)
+                    record = subtable.Class1Record[first].Class2Record[second]
+                total += getattr(record.Value1, 'XAdvance', 0) if record.Value1 else 0
+                break
+        return total
+    pairs = {}
+    for left in sorted(changed):
+        for right in sorted(changed):
+            original = advance(left, right)
+            delta = round(original * scale) - original
+            if delta:
+                value = ValueRecord()
+                value.XAdvance = delta
+                pairs[left, right] = (value, None)
+    if pairs:
+        target = trial['GPOS'].table
+        index = len(target.LookupList.Lookup)
+        target.LookupList.Lookup.append(buildLookup(buildPairPosGlyphs(pairs, trial.getReverseGlyphMap()), flags=8, table='GPOS'))
+        target.LookupList.LookupCount = len(target.LookupList.Lookup)
+        for record in target.FeatureList.FeatureRecord:
+            if record.FeatureTag == 'kern':
+                record.Feature.LookupListIndex.append(index)
+                record.Feature.LookupCount = len(record.Feature.LookupListIndex)
+    return len(pairs)
+
+
 def build_trial(control, scale, stems):
     trial = copy.deepcopy(control)
     cmap = trial.getBestCmap()
     report = {'scale': scale, 'vertical_stretch': max(1, Y_STRETCH * (1 - scale) / 0.15),
               'stems': stems, 'glyphs': []}
     seen = set()
-    for char in LETTERS + FIGURES + PUNCTUATION:
-        name = cmap.get(ord(char))
+    inputs = [(char, cmap.get(ord(char)), stems['capital'] if char.isupper() else stems['figure'] if char in FIGURES else stems['lowercase'])
+              for char in LETTERS + FIGURES + PUNCTUATION]
+    inputs += [(name, name, stems['lowercase']) for name in latin_ligatures(control)]
+    for char, name, stem in inputs:
         if name is None:
             raise ValueError(f'Missing trial input U+{ord(char):04X}')
         if name in seen:
             continue
         seen.add(name)
-        stem = stems['capital'] if char.isupper() else stems['figure'] if char in FIGURES else stems['lowercase']
         p = path_of(control, name)
         q, correction = condensed_path(p, stem, scale)
         pen = TTGlyphPen(None)
@@ -233,6 +315,7 @@ def build_trial(control, scale, stems):
         trial['hmtx'][name] = (round(advance * scale), bearing)
         report['spaces'].append({'glyph': name, 'advance_before': advance,
                                  'advance_after': trial['hmtx'][name][0]})
+    report['kern_corrections'] = refine_kerning(control, trial, adjusted, scale)
     trial['OS/2'].usWidthClass = 5 if scale >= 0.95 else 4 if scale >= 0.875 else 3
     code = round(scale * 1000)
     label(trial, f'Torchlette Sans Width {code} Trial', f'TorchletteSans-Width{code}Trial')
