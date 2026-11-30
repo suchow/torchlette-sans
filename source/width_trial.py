@@ -58,6 +58,37 @@ def condensed_path(p, stem, scale):
     return out, correction
 
 
+def fit_ligature_stems(font, name, scale, stem):
+    """Compress gaps while retaining baseline stem widths and source contours."""
+    import bisect
+    glyph = copy.deepcopy(font['glyf'][name])
+    if glyph.isComposite():
+        raise ValueError('Ligature stem fitting requires a simple outline')
+    points = glyph.coordinates
+    edges = sorted({x for x, y in points if y == 0})
+    if not edges or len(edges) % 2:
+        raise ValueError('Ligature baseline does not identify paired stem edges')
+    correction = (1 - scale) * stem
+    knots = []
+    for left, right in zip(edges[::2], edges[1::2]):
+        half = (right - left) * (1 - scale) / 2
+        knots.extend(((left, correction / 2 - half),
+                      (right, correction / 2 + half)))
+    shear = 0.1587 if font['post'].italicAngle else 0
+    for i, (x, y) in enumerate(points):
+        position = x - shear * y
+        index = bisect.bisect_right([k[0] for k in knots], position)
+        if index == 0:
+            delta = knots[0][1]
+        elif index == len(knots):
+            delta = knots[-1][1]
+        else:
+            a, b = knots[index - 1], knots[index]
+            delta = a[1] + (b[1] - a[1]) * (position - a[0]) / (b[0] - a[0])
+        points[i] = (round(x * scale + delta), y)
+    return glyph, correction
+
+
 def unhint(font):
     for name in font.getGlyphOrder():
         font['glyf'][name].removeHinting()
@@ -289,15 +320,17 @@ def build_trial(control, scale, stems):
         p = path_of(control, name)
         q, correction = condensed_path(p, stem, scale)
         compensation = 1.0
-        if name in ligatures:
-            for factor in (1.0, 0.5, 0.25, 0.125, 0.0625):
-                q, correction = condensed_path(p, stem * factor, scale)
-                compensation = factor
-                if len(list(q.contours)) == len(list(p.contours)):
-                    break
-        pen = TTGlyphPen(None)
-        q.draw(Cu2QuPen(pen, 1.0, reverse_direction=True))
-        glyph = pen.glyph(dropImpliedOnCurves=True)
+        if name in ligatures and len(list(q.contours)) != len(list(p.contours)):
+            compensation = 0.0
+        construction = 'outline expansion'
+        if name in ligatures and compensation < 1:
+            glyph, correction = fit_ligature_stems(control, name, scale, stem)
+            compensation = 1.0
+            construction = 'baseline stem fitting'
+        else:
+            pen = TTGlyphPen(None)
+            q.draw(Cu2QuPen(pen, 1.0, reverse_direction=True))
+            glyph = pen.glyph(dropImpliedOnCurves=True)
         trial['glyf'][name] = glyph
         glyph.recalcBounds(trial['glyf'])
         original = control['glyf'][name]
@@ -311,7 +344,8 @@ def build_trial(control, scale, stems):
                                 'advance_before': control['hmtx'][name][0],
                                 'advance_after': advance,
                                 'stem_compensation': compensation,
-                                'vertical_stretch_used': max(1, Y_STRETCH * (1 - scale) / 0.15, correction / 0.8)})
+                                'construction': construction,
+                                'vertical_stretch_used': 1 if construction == 'baseline stem fitting' else max(1, Y_STRETCH * (1 - scale) / 0.15, correction / 0.8)})
     adjusted = set(seen)
     report['accented_composites'] = place_latin_accents(control, trial, adjusted, scale, stems['lowercase'])
     missing = []
