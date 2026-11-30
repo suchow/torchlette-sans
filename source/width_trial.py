@@ -155,9 +155,10 @@ def preserve_unadjusted_composites(control, trial, changed):
             for component in glyph.components:
                 if affected(component.glyphName):
                     component.glyphName = original_copy(component.glyphName)
+        order = list(trial.getGlyphOrder())
         trial['glyf'][target] = glyph
         trial['hmtx'][target] = control['hmtx'][name]
-        trial.setGlyphOrder(trial.getGlyphOrder() + [target])
+        trial.setGlyphOrder(order + [target])
         clones[name] = target
         return target
 
@@ -176,6 +177,9 @@ def preserve_unadjusted_composites(control, trial, changed):
             trial['hmtx'][name] = control['hmtx'][name]
             glyph.recalcBounds(trial['glyf'])
             protected.append(name)
+    order = trial.getGlyphOrder()
+    if len(order) != len(set(order)) or len(order) != len(trial['glyf'].glyphs):
+        raise ValueError('Control components produced an inconsistent glyph order')
     return protected
 
 
