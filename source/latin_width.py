@@ -89,6 +89,29 @@ def condensed_flat_accent(font, name, scale, stem):
     return None
 
 
+def fit_dot_spacing(font, name, scale, stem):
+    """Move dot centres horizontally without changing their source outlines."""
+    glyph = copy.deepcopy(font['glyf'][name])
+    if glyph.isComposite():
+        from fontTools.pens.recordingPen import DecomposingRecordingPen
+        source = DecomposingRecordingPen(font.getGlyphSet())
+        font.getGlyphSet()[name].draw(source)
+        pen = TTGlyphPen(None)
+        source.replay(pen)
+        glyph = pen.glyph()
+    correction = (1 - scale) * stem
+    start = 0
+    for end in glyph.endPtsOfContours:
+        xs = [glyph.coordinates[i][0] for i in range(start, end + 1)]
+        centre = (min(xs) + max(xs)) / 2
+        shift = round(centre * (scale - 1) + correction / 2)
+        for i in range(start, end + 1):
+            x, y = glyph.coordinates[i]
+            glyph.coordinates[i] = (x + shift, y)
+        start = end + 1
+    return glyph, correction
+
+
 def fit_baseline_stems(font, name, scale, stem):
     """Compress gaps while retaining baseline stem widths and source contours."""
     import bisect
@@ -503,7 +526,11 @@ def build_trial(control, scale, stems):
         if len(list(q.contours)) != len(list(p.contours)):
             compensation = 0.0
         construction = 'outline expansion'
-        if compensation < 1:
+        if name in ('period', 'colon', 'ellipsis'):
+            glyph, correction = fit_dot_spacing(control, name, scale, stem)
+            compensation = 1.0
+            construction = 'dot spacing with unchanged outlines'
+        elif compensation < 1:
             glyph, correction = fit_baseline_stems(control, name, scale, stem)
             compensation = 1.0
             construction = 'baseline stem fitting'
