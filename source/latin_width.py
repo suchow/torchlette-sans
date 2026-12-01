@@ -622,11 +622,17 @@ def apply(font, scale):
         if tag in result:
             font[tag] = result[tag]
     font.setGlyphOrder(result.getGlyphOrder())
+    classify_copies(font, strict=False)
+    return report
+
+
+def classify_copies(font, strict=True):
     classes = font['GDEF'].table.GlyphClassDef.classDefs
     for name in font.getGlyphOrder():
         if name.endswith('.widthcontrol'):
             original = name.removesuffix('.widthcontrol')
             if original not in classes:
-                raise ValueError(f'Copied glyph has no source GDEF class: {original}')
+                if strict:
+                    raise ValueError(f'Copied glyph has no source GDEF class: {original}')
+                continue
             classes[name] = classes[original]
-    return report

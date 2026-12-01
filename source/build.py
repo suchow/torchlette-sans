@@ -2678,6 +2678,8 @@ if _latin_width != 1:
     print('Latin width:', _latin_width, len(_width_report['glyphs']), 'simple forms')
 
 run_modules('post')
+if _latin_width != 1:
+    latin_width.classify_copies(font)
 # Every glyph but .notdef has a GDEF class once otfeatures has run (it classes what the
 # other modules and Mulish leave out); a glyph a later phase adds without one stops the build.
 if 'otfeatures' in [n for n, _, _ in MODULES_RUN]:
