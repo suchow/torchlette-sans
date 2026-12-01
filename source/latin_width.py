@@ -144,12 +144,13 @@ def unhint(font):
             del font[tag]
 
 
-def place_latin_accents(control, trial, changed, scale, stem, corrections):
+def place_latin_accents(control, trial, changed, scale, stem, corrections, extra_names=()):
     """Follow changed Latin bases through mark composites and GPOS base anchors."""
     marks = {}
     latin = {name for cp, name in control.getBestCmap().items()
              if 'LATIN' in unicodedata.name(chr(cp), '')}
     latin.add('i.loclTRK')
+    latin.update(extra_names)
     latin.update(n + '.sc' for n in list(latin) if n + '.sc' in control['glyf'])
     for lookup in control['GPOS'].table.LookupList.Lookup:
         for subtable in lookup.SubTable:
@@ -162,7 +163,7 @@ def place_latin_accents(control, trial, changed, scale, stem, corrections):
                 marks.setdefault(name, (record.MarkAnchor.XCoordinate, record.MarkAnchor.YCoordinate))
     # Stacked Latin marks have dedicated composite helpers without GPOS entries.
     for name in control.getGlyphOrder():
-        if name.endswith('.mark.latin_gaps'):
+        if name.endswith(('.mark.latin_gaps', '.latin_gaps.mark')):
             glyph = control['glyf'][name]
             glyph.recalcBounds(control['glyf'])
             marks.setdefault(name, ((glyph.xMin + glyph.xMax) / 2, 0))
@@ -175,7 +176,7 @@ def place_latin_accents(control, trial, changed, scale, stem, corrections):
             if name in changed or name not in latin:
                 continue
             original = control['glyf'][name]
-            if not original.isComposite() or len(original.components) < 2:
+            if not original.isComposite() or not original.components:
                 continue
             base, *accents = original.components
             if base.glyphName not in changed or any(c.glyphName not in marks for c in accents):
@@ -261,6 +262,55 @@ def preserve_unadjusted_composites(control, trial, changed):
     if len(order) != len(set(order)) or len(order) != len(trial['glyf'].glyphs):
         raise ValueError('Control components produced an inconsistent glyph order')
     return protected
+
+
+TEXT_FEATURES = frozenset(('smcp', 'c2sc', 'pcap', 'c2pc', 'case', 'salt',
+                           'ss04', 'ss05', 'ss06', 'ss07', 'ss08',
+                           'ss17', 'ss18', 'ss19', 'onum', 'pnum', 'tnum',
+                           'zero', 'sups', 'subs', 'sinf', 'numr', 'dnom'))
+SMALL_TEXT_FEATURES = frozenset(('sups', 'subs', 'sinf', 'numr', 'dnom'))
+
+
+def text_feature_stems(font, seeds):
+    """Resolve explicitly selected text substitutions and their stem scale."""
+    stems = dict(seeds)
+    table = font['GSUB'].table
+    progress = True
+    while progress:
+        progress = False
+        for record in table.FeatureList.FeatureRecord:
+            tag = record.FeatureTag
+            if tag not in TEXT_FEATURES:
+                continue
+            for index in record.Feature.LookupListIndex:
+                lookup = table.LookupList.Lookup[index]
+                for sub in lookup.SubTable:
+                    kind = lookup.LookupType
+                    if kind == 7:
+                        kind, sub = sub.ExtensionLookupType, sub.ExtSubTable
+                    mapping = getattr(sub, 'mapping', {}) if kind in (1, 2) else getattr(sub, 'alternates', {}) if kind == 3 else {}
+                    for source, targets in mapping.items():
+                        if source not in stems:
+                            continue
+                        if isinstance(targets, str):
+                            targets = [targets]
+                        for target in targets:
+                            if target in stems:
+                                continue
+                            stem = stems[source]
+                            if tag in ('smcp', 'c2sc'):
+                                stem = stem_at_baseline(font, 'H.sc')
+                            elif tag in ('pcap', 'c2pc'):
+                                stem = stem_at_baseline(font, 'H.pc')
+                            elif tag in SMALL_TEXT_FEATURES:
+                                old, new = font['glyf'][source], font['glyf'][target]
+                                old.recalcBounds(font['glyf']); new.recalcBounds(font['glyf'])
+                                if old.yMax <= old.yMin or new.yMax <= new.yMin:
+                                    raise ValueError(f'Cannot measure text-form scale: {source} -> {target}')
+                                stem *= (new.yMax - new.yMin) / (old.yMax - old.yMin)
+                            stems[target] = stem
+                            progress = True
+    return {name: stem for name, stem in stems.items() if name not in seeds}
 
 
 def latin_ligatures(font):
@@ -402,6 +452,14 @@ def build_trial(control, scale, stems):
             if name in control['glyf'] and (not control['glyf'][name].isComposite()
                     or name in ('Ldot.sc', 'germandbls.sc', 'napostrophe.sc')):
                 inputs.append((name, name, generated_stem))
+    feature_seeds = {name: stem for _, name, stem in inputs if name is not None}
+    for cp, name in cmap.items():
+        if 'LATIN' in unicodedata.name(chr(cp), ''):
+            feature_seeds.setdefault(name, stems['capital'] if chr(cp).isupper() else stems['lowercase'])
+    feature_stems = text_feature_stems(control, feature_seeds)
+    for name, stem in sorted(feature_stems.items()):
+        if not control['glyf'][name].isComposite():
+            inputs.append((name, name, stem))
     ligatures = set(latin_ligatures(control))
     inputs += [(name, name, stems['lowercase']) for name in sorted(ligatures)]
     for char, name, stem in inputs:
@@ -433,8 +491,17 @@ def build_trial(control, scale, stems):
         if (glyph.yMin, glyph.yMax) != (original.yMin, original.yMax):
             drift = max(abs(glyph.yMin - original.yMin), abs(glyph.yMax - original.yMax))
             height = glyph.yMax - glyph.yMin
-            if drift > 1 or height <= 0:
-                raise ValueError(f'{scale} {name}: expansion changed vertical bounds by {drift}')
+            if drift > 1:
+                glyph, correction = fit_baseline_stems(control, name, scale, stem)
+                trial['glyf'][name] = glyph
+                glyph.recalcBounds(trial['glyf'])
+                construction = 'baseline stem fitting'
+                compensation = 1.0
+                height = glyph.yMax - glyph.yMin
+                if (glyph.yMin, glyph.yMax) != (original.yMin, original.yMax):
+                    raise ValueError(f'{scale} {name}: stem fitting changed vertical bounds')
+            if height <= 0:
+                raise ValueError(f'{scale} {name}: cannot fit zero-height outline')
             bottom = glyph.yMin
             ratio = (original.yMax - original.yMin) / height
             for i, (x, y) in enumerate(glyph.coordinates):
@@ -453,7 +520,10 @@ def build_trial(control, scale, stems):
                                 'construction': construction,
                                 'vertical_stretch_used': 1 if construction == 'baseline stem fitting' else max(1, Y_STRETCH * (1 - scale) / 0.15, correction / 0.8)})
     adjusted = set(seen)
-    report['accented_composites'] = place_latin_accents(control, trial, adjusted, scale, stems['lowercase'], corrections)
+    report['accented_composites'] = place_latin_accents(control, trial, adjusted, scale, stems['lowercase'], corrections, feature_stems)
+    missing_features = set(feature_stems) - adjusted
+    if missing_features:
+        raise ValueError(f'Unadjusted text feature forms: {sorted(missing_features)}')
     missing = []
     for cp, name in cmap.items():
         decomposition = unicodedata.normalize('NFD', chr(cp))
