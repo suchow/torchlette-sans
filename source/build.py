@@ -2664,6 +2664,14 @@ if ITALIC:
         if g.isComposite(): g.recalcBounds(glyf); hmtx[n] = (hmtx[n][0], g.xMin)
     print(f'italic: reslanted {ITALIC_K:g} per unit about y {ITALIC_YC:g}; smooth points restored again: {moved}')
 
+# Optional production-preparation transform; ordinary builds retain their width.
+_latin_width = float(os.environ.get('LATIN_WIDTH', '1'))
+if _latin_width != 1:
+    import latin_width
+    _width_report = latin_width.apply(font, _latin_width)
+    glyf, hmtx = font['glyf'], font['hmtx']
+    print('Latin width:', _latin_width, len(_width_report['glyphs']), 'simple forms')
+
 run_modules('post')
 # Every glyph but .notdef has a GDEF class once otfeatures has run (it classes what the
 # other modules and Mulish leave out); a glyph a later phase adds without one stops the build.
