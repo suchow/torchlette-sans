@@ -541,6 +541,8 @@ def build_trial(control, scale, stems):
         trial['glyf'][name] = glyph
         glyph.recalcBounds(trial['glyf'])
         original = control['glyf'][name]
+        # Earlier build stages may reshape component glyphs without refreshing parents.
+        original.recalcBounds(control['glyf'])
         if glyph.numberOfContours != len(list(p.contours)):
             raise ValueError(f'{scale} {name}: expansion changed contour count')
         if (glyph.yMin, glyph.yMax) != (original.yMin, original.yMax):
