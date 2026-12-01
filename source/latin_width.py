@@ -267,8 +267,32 @@ def preserve_unadjusted_composites(control, trial, changed):
 TEXT_FEATURES = frozenset(('smcp', 'c2sc', 'pcap', 'c2pc', 'case', 'salt',
                            'ss04', 'ss05', 'ss06', 'ss07', 'ss08',
                            'ss17', 'ss18', 'ss19', 'onum', 'pnum', 'tnum',
-                           'zero', 'sups', 'subs', 'sinf', 'numr', 'dnom'))
+                           'zero', 'sups', 'subs', 'sinf', 'numr', 'dnom', 'locl'))
 SMALL_TEXT_FEATURES = frozenset(('sups', 'subs', 'sinf', 'numr', 'dnom'))
+
+
+def nested_lookup_indices(table, initial):
+    indices = set(initial)
+    pending = list(initial)
+    while pending:
+        index = pending.pop()
+        stack = [table.LookupList.Lookup[index]]
+        seen = set()
+        while stack:
+            obj = stack.pop()
+            if id(obj) in seen:
+                continue
+            seen.add(id(obj))
+            if hasattr(obj, 'LookupListIndex'):
+                target = obj.LookupListIndex
+                if isinstance(target, int) and target not in indices:
+                    indices.add(target)
+                    pending.append(target)
+            if isinstance(obj, (list, tuple)):
+                stack.extend(obj)
+            elif hasattr(obj, '__dict__'):
+                stack.extend(obj.__dict__.values())
+    return sorted(indices)
 
 
 def text_feature_stems(font, seeds):
@@ -282,7 +306,7 @@ def text_feature_stems(font, seeds):
             tag = record.FeatureTag
             if tag not in TEXT_FEATURES:
                 continue
-            for index in record.Feature.LookupListIndex:
+            for index in nested_lookup_indices(table, record.Feature.LookupListIndex):
                 lookup = table.LookupList.Lookup[index]
                 for sub in lookup.SubTable:
                     kind = lookup.LookupType
@@ -316,17 +340,21 @@ def text_feature_stems(font, seeds):
 def latin_ligatures(font):
     """Collect the existing standard ligature outputs for the Latin trial."""
     table = font['GSUB'].table
-    indices = {i for record in table.FeatureList.FeatureRecord if record.FeatureTag == 'liga'
+    indices = {i for record in table.FeatureList.FeatureRecord if record.FeatureTag in ('liga', 'dlig', 'locl', 'ss16')
                for i in record.Feature.LookupListIndex}
+    letters = {name for cp, name in font.getBestCmap().items()
+               if 'LATIN' in unicodedata.name(chr(cp), '')}
     outputs = set()
-    for index in sorted(indices):
+    for index in nested_lookup_indices(table, indices):
         lookup = table.LookupList.Lookup[index]
         for subtable in lookup.SubTable:
             kind = lookup.LookupType
             if kind == 7:
                 kind, subtable = subtable.ExtensionLookupType, subtable.ExtSubTable
             if kind == 4:
-                outputs.update(lig.LigGlyph for items in subtable.ligatures.values() for lig in items)
+                outputs.update(lig.LigGlyph for first, items in subtable.ligatures.items()
+                               if first in letters for lig in items
+                               if all(component in letters for component in lig.Component))
     return sorted(outputs)
 
 
