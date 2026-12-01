@@ -431,13 +431,18 @@ def build_trial(control, scale, stems):
         if glyph.numberOfContours != len(list(p.contours)):
             raise ValueError(f'{scale} {name}: expansion changed contour count')
         if (glyph.yMin, glyph.yMax) != (original.yMin, original.yMax):
-            glyph, correction = fit_baseline_stems(control, name, scale, stem)
-            trial['glyf'][name] = glyph
+            drift = max(abs(glyph.yMin - original.yMin), abs(glyph.yMax - original.yMax))
+            height = glyph.yMax - glyph.yMin
+            if drift > 1 or height <= 0:
+                raise ValueError(f'{scale} {name}: expansion changed vertical bounds by {drift}')
+            bottom = glyph.yMin
+            ratio = (original.yMax - original.yMin) / height
+            for i, (x, y) in enumerate(glyph.coordinates):
+                glyph.coordinates[i] = (x, round(original.yMin + (y - bottom) * ratio))
             glyph.recalcBounds(trial['glyf'])
-            construction = 'baseline stem fitting'
-            compensation = 1.0
+            construction += ' with bounded height fitting'
             if (glyph.yMin, glyph.yMax) != (original.yMin, original.yMax):
-                raise ValueError(f'{scale} {name}: stem fitting changed integer vertical bounds')
+                raise ValueError(f'{scale} {name}: height fitting changed integer vertical bounds')
         advance = round(control['hmtx'][name][0] * scale + correction)
         trial['hmtx'][name] = (advance, glyph.xMin)
         corrections[name] = correction
