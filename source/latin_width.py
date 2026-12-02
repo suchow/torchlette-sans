@@ -445,6 +445,39 @@ def refine_kerning(control, trial, changed, scale):
     return len(pairs)
 
 
+def adjust_carets(control, trial, changed):
+    """Retain existing proportional caret positions inside changed ligatures."""
+    from fontTools.ttLib.tables import otTables
+    carets = trial['GDEF'].table.LigCaretList
+    if carets is None:
+        return 0
+    count = 0
+    for name, record in zip(carets.Coverage.glyphs, carets.LigGlyph):
+        if name not in changed:
+            continue
+        before, after = control['hmtx'][name][0], trial['hmtx'][name][0]
+        if before <= 0 or after <= len(record.CaretValue):
+            raise ValueError(f'Cannot fit ligature carets: {name}')
+        previous = 0
+        for index, value in enumerate(record.CaretValue):
+            if value.Format == 2:
+                coordinates, _, _ = control['glyf'][name].getCoordinates(control['glyf'])
+                original = coordinates[value.CaretValuePoint][0]
+                value = otTables.CaretValue()
+                value.Format = 1
+                record.CaretValue[index] = value
+            elif value.Format in (1, 3):
+                original = value.Coordinate
+            else:
+                raise ValueError(f'Unsupported caret format: {name} {value.Format}')
+            value.Coordinate = round(original * after / before)
+            if not previous < value.Coordinate < after:
+                raise ValueError(f'Invalid final caret order or bounds: {name}')
+            previous = value.Coordinate
+        count += 1
+    return count
+
+
 def adjust_math(trial, changed, scale, corrections):
     """Update existing Latin MATH records without extending their coverage."""
     if 'MATH' not in trial:
@@ -600,6 +633,7 @@ def build_trial(control, scale, stems):
                                  'advance_after': trial['hmtx'][name][0]})
     report['vertical_stretch'] = max(g['vertical_stretch_used'] for g in report['glyphs'])
     report['kern_corrections'] = refine_kerning(control, trial, adjusted, scale)
+    report['caret_ligatures'] = adjust_carets(control, trial, adjusted)
     adjust_math(trial, adjusted, scale, corrections)
     trial['OS/2'].usWidthClass = 5 if scale >= 0.95 else 4 if scale >= 0.875 else 3
     code = round(scale * 1000)
@@ -618,7 +652,7 @@ def apply(font, scale):
              'lowercase': stem_at_baseline(font, cmap[ord('l')]),
              'figure': zero[1][0] - zero[0][0]}
     result, report = build_trial(font, scale, stems)
-    for tag in ('glyf', 'hmtx', 'GPOS', 'OS/2', 'MATH'):
+    for tag in ('glyf', 'hmtx', 'GPOS', 'GDEF', 'OS/2', 'MATH'):
         if tag in result:
             font[tag] = result[tag]
     font.setGlyphOrder(result.getGlyphOrder())

@@ -2679,6 +2679,7 @@ if _latin_width != 1:
     import latin_width
     _width_report = latin_width.apply(font, _latin_width)
     glyf, hmtx = font['glyf'], font['hmtx']
+    GDEF_CLASS = font['GDEF'].table.GlyphClassDef.classDefs
     print('Latin width:', _latin_width, len(_width_report['glyphs']), 'simple forms')
 
 if _latin_width == 1:
