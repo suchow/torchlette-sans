@@ -546,7 +546,8 @@ def build_trial(control, scale, stems):
     for cp, name in sorted(cmap.items()):
         char = chr(cp)
         if ('LATIN' in unicodedata.name(char, '')
-                and len(unicodedata.normalize('NFD', char)) == 1):
+                and len(unicodedata.normalize('NFD', char)) == 1
+                and not unicodedata.decomposition(char).startswith(('<sub>', '<super>'))):
             inputs.append((char, name, stems['capital'] if char.isupper() else stems['lowercase']))
     # Generated Latin capitals and their figure/punctuation companions.
     latin_names = {name for cp, name in cmap.items()
@@ -564,7 +565,8 @@ def build_trial(control, scale, stems):
                 inputs.append((name, name, generated_stem))
     feature_seeds = {name: stem for _, name, stem in inputs if name is not None}
     for cp, name in cmap.items():
-        if 'LATIN' in unicodedata.name(chr(cp), ''):
+        if ('LATIN' in unicodedata.name(chr(cp), '')
+                and not unicodedata.decomposition(chr(cp)).startswith(('<sub>', '<super>'))):
             feature_seeds.setdefault(name, stems['capital'] if chr(cp).isupper() else stems['lowercase'])
     feature_stems = text_feature_stems(control, feature_seeds)
     for name, stem in sorted(feature_stems.items()):
