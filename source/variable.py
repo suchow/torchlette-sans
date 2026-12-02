@@ -1252,6 +1252,7 @@ def logical_position_lookup(lookup):
         for sub in subtables:
             if type(sub) is not otTables.ExtensionPos:
                 raise ValueError('Type-9 lookup requires ExtensionPos subtables.')
+            sub.ensureDecompiled()
             if set(vars(sub)) != {'Format', 'ExtensionLookupType', 'ExtSubTable'}:
                 raise ValueError('Unknown or missing ExtensionPos metadata; phase is unsupported.')
             if type(sub.Format) is not int or sub.Format != 1:
