@@ -1236,7 +1236,7 @@ def exact_phantom_variations(font, masters, model):
 
 
 def logical_position_lookup(lookup):
-    """Validate one GPOS lookup; remove only an explicit valid ExtensionPos shell."""
+    """Validate one GPOS lookup, including compiler-created ExtensionPos shells."""
     classes = {1: otTables.SinglePos, 2: otTables.PairPos, 3: otTables.CursivePos,
                4: otTables.MarkBasePos, 5: otTables.MarkLigPos, 6: otTables.MarkMarkPos,
                7: otTables.ContextPos, 8: otTables.ChainContextPos}
@@ -1253,11 +1253,17 @@ def logical_position_lookup(lookup):
             if type(sub) is not otTables.ExtensionPos:
                 raise ValueError('Type-9 lookup requires ExtensionPos subtables.')
             sub.ensureDecompiled()
-            if set(vars(sub)) != {'Format', 'ExtensionLookupType', 'ExtSubTable'}:
-                raise ValueError('Unknown or missing ExtensionPos metadata; phase is unsupported.')
+            fields = set(vars(sub))
+            required = {'Format', 'ExtSubTable'}
+            if not required <= fields or fields - (required | {'ExtensionLookupType', 'DontShare'}):
+                raise ValueError(f'Unknown or missing ExtensionPos metadata: {sorted(fields)}; phase is unsupported.')
+            if 'DontShare' in fields and type(sub.DontShare) is not bool:
+                raise ValueError('Invalid ExtensionPos compilation sharing flag.')
             if type(sub.Format) is not int or sub.Format != 1:
                 raise ValueError('Only explicit ExtensionPos format 1 is supported.')
-            target = sub.ExtensionLookupType
+            # fontTools overflow repair creates wrappers whose type is inferred
+            # from the underlying table when compiled, before it is serialized.
+            target = getattr(sub, 'ExtensionLookupType', getattr(type(sub.ExtSubTable), 'LookupType', None))
             if type(target) is not int or target not in classes:
                 raise ValueError('Invalid or nested ExtensionPos effective lookup type.')
             if type(sub.ExtSubTable) is not classes[target]:
