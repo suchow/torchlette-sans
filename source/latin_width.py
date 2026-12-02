@@ -445,6 +445,32 @@ def refine_kerning(control, trial, changed, scale):
     return len(pairs)
 
 
+def adjust_ligature_anchors(control, trial, changed):
+    """Fit mark-to-ligature anchor x positions to final Latin advances."""
+    count = 0
+    for lookup in trial['GPOS'].table.LookupList.Lookup:
+        for sub in lookup.SubTable:
+            kind = lookup.LookupType
+            if kind == 9:
+                kind, sub = sub.ExtensionLookupType, sub.ExtSubTable
+            if kind != 5:
+                continue
+            for name, attachment in zip(sub.LigatureCoverage.glyphs, sub.LigatureArray.LigatureAttach):
+                if name not in changed:
+                    continue
+                before, after = control['hmtx'][name][0], trial['hmtx'][name][0]
+                if before <= 0:
+                    raise ValueError(f'Cannot fit ligature mark anchors: {name}')
+                for component in attachment.ComponentRecord:
+                    for i, anchor in enumerate(component.LigatureAnchor):
+                        if anchor is not None:
+                            anchor = copy.deepcopy(anchor)
+                            anchor.XCoordinate = round(anchor.XCoordinate * after / before)
+                            component.LigatureAnchor[i] = anchor
+                count += 1
+    return count
+
+
 def adjust_carets(control, trial, changed):
     """Retain existing proportional caret positions inside changed ligatures."""
     from fontTools.ttLib.tables import otTables
@@ -633,6 +659,7 @@ def build_trial(control, scale, stems):
                                  'advance_after': trial['hmtx'][name][0]})
     report['vertical_stretch'] = max(g['vertical_stretch_used'] for g in report['glyphs'])
     report['kern_corrections'] = refine_kerning(control, trial, adjusted, scale)
+    report['mark_ligatures'] = adjust_ligature_anchors(control, trial, adjusted)
     report['caret_ligatures'] = adjust_carets(control, trial, adjusted)
     adjust_math(trial, adjusted, scale, corrections)
     trial['OS/2'].usWidthClass = 5 if scale >= 0.95 else 4 if scale >= 0.875 else 3
