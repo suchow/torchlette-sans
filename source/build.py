@@ -2228,9 +2228,12 @@ def _cmap_changes(before, after, allowed):
         if k is None: continue
         bad.update(u for u, g in old_best.items() if u not in allowed and (k[2] != 4 or u <= 0xFFFF) and after[k].get(u) != g)
     return sorted(bad), sorted(set(after) - set(before)), sorted(set(before) - set(after))
-def run_modules(phase):
+def run_modules(phase, exclude=(), only=None, defer_meta=False):
     for n, m, ctx in MODULES_RUN:
-        fn = getattr(m, phase, None)
+        if n in exclude or (only is not None and n not in only):
+            continue
+        module_phase = 'carets' if defer_meta and phase == 'post' and n == 'meta' else phase
+        fn = getattr(m, module_phase, None)
         if not callable(fn): continue
         # In any phase a module may add glyphs and change its own, but no other glyph
         # (build.py's or another module's) unless it lists it in GLYPH_OVERRIDE, and
@@ -2664,7 +2667,28 @@ if ITALIC:
         if g.isComposite(): g.recalcBounds(glyf); hmtx[n] = (hmtx[n][0], g.xMin)
     print(f'italic: reslanted {ITALIC_K:g} per unit about y {ITALIC_YC:g}; smooth points restored again: {moved}')
 
-run_modules('post')
+# Optional production-preparation transform; ordinary builds retain their width.
+try:
+    _latin_width = float(os.environ.get('LATIN_WIDTH', '1'))
+except ValueError:
+    sys.exit('LATIN_WIDTH must be a number between 0.85 and 1')
+if not 0.85 <= _latin_width <= 1:
+    sys.exit('LATIN_WIDTH must be a number between 0.85 and 1')
+if _latin_width != 1:
+    # Finish construction, kerning, and GDEF before the cross-family transform.
+    run_modules('post', defer_meta=True)
+    import latin_width
+    _width_report = latin_width.apply(font, _latin_width)
+    glyf, hmtx = font['glyf'], font['hmtx']
+    GDEF_CLASS = font['GDEF'].table.GlyphClassDef.classDefs
+    print('Latin width:', _latin_width, len(_width_report['glyphs']), 'simple forms')
+
+if _latin_width == 1:
+    run_modules('post')
+else:
+    # Metadata, carets, and hinting consume the final transformed outlines/layout.
+    latin_width.classify_copies(font)
+    run_modules('post', only=('meta',))
 # Every glyph but .notdef has a GDEF class once otfeatures has run (it classes what the
 # other modules and Mulish leave out); a glyph a later phase adds without one stops the build.
 if 'otfeatures' in [n for n, _, _ in MODULES_RUN]:
