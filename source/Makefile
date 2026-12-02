@@ -54,7 +54,7 @@ VF_DEP := $(wildcard mulish/*.ttf)
 REF_DEP := $(wildcard commissioner/*.ttf notosans/*.ttf notosansmath/*.ttf notosansmath/OFL.txt)
 NORMAL_HELPER_DEPS := $(sort $(wildcard modules/_*.py mathitalic_references.py))
 
-LATIN_WIDTH ?= 1
+LATIN_WIDTH ?= 0.95
 BUILD_DIR := build
 WIDTH_STAMP := $(BUILD_DIR)/.latin-width
 WEB_DIR   := $(BUILD_DIR)/web

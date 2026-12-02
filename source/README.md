@@ -391,11 +391,11 @@ other stylistic sets, the cvNN, case, cpsp, zero, aalt, salt, sups, subs, frac a
 the rest are in the .ttf only. The tool versions are pinned, so each woff2 is
 byte-identical on every build.
 
-### Optional Latin width
+### Latin width
 
-`LATIN_WIDTH` defaults to `1`. For a narrower Latin candidate, build with:
+`LATIN_WIDTH` defaults to `0.95`. To build at the original Latin width, use:
 
-    make LATIN_WIDTH=0.95 build/variable/TorchletteSans-Variable.ttf
+    make LATIN_WIDTH=1 build/variable/TorchletteSans-Variable.ttf
 
 The transform accepts values from `0.85` through `1`. It adjusts Latin letters,
 figures, punctuation, small and petite capitals, and their selected text-feature
@@ -405,8 +405,8 @@ attachments follow the adjusted forms. Other scripts and mathematical alphabets
 retain their outlines and advances.
 
 The width stamp rebuilds statics when the setting changes. Math-italic reference
-fonts always use `LATIN_WIDTH=1`. This option does not change the default build or
-the released files.
+fonts always use `LATIN_WIDTH=1`. Changing the build setting does not modify the
+committed release files.
 
 ## Web specimen
 

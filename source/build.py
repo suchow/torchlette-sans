@@ -2667,9 +2667,9 @@ if ITALIC:
         if g.isComposite(): g.recalcBounds(glyf); hmtx[n] = (hmtx[n][0], g.xMin)
     print(f'italic: reslanted {ITALIC_K:g} per unit about y {ITALIC_YC:g}; smooth points restored again: {moved}')
 
-# Optional production-preparation transform; ordinary builds retain their width.
+# Apply the default Latin construction; LATIN_WIDTH=1 selects the original width.
 try:
-    _latin_width = float(os.environ.get('LATIN_WIDTH', '1'))
+    _latin_width = float(os.environ.get('LATIN_WIDTH', '0.95'))
 except ValueError:
     sys.exit('LATIN_WIDTH must be a number between 0.85 and 1')
 if not 0.85 <= _latin_width <= 1:
