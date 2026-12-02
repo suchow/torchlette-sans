@@ -930,7 +930,7 @@ _starts = [_fc[i][1] for i in range(_fn) if _ff[i] & 1 and Y(M['tbar_hi']) < _fc
            and any(not _ff[j] & 1 and _fc[j][1] > _fc[i][1] for j in ((i - 1) % _fn, (i + 1) % _fn))]
 DROP_Y = min([Y(560)] + [y - 1 for y in _starts])
 short = lambda pt: (pt[0], pt[1] - DROP) if pt[1] > DROP_Y else pt
-DX_F = P('DX_F', 230) + (M['f_x'] - M['f_l']) - (R['f_x'] - R['f_l'])   # second stem starts where the short hook ends
+DX_F = P('DX_F', 250) + (M['f_x'] - M['f_l']) - (R['f_x'] - R['f_l'])   # 20 units more space between the f components
 ff = union(path_of('f', fn=short), path_of('f', DX_F))
 add('f_f', ff, DX_F + W('f'))
 add('f_f_i', union(path_of('f', fn=short), path_of('fi', DX_F)), DX_F + W('fi'))
