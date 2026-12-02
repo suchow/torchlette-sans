@@ -2228,11 +2228,12 @@ def _cmap_changes(before, after, allowed):
         if k is None: continue
         bad.update(u for u, g in old_best.items() if u not in allowed and (k[2] != 4 or u <= 0xFFFF) and after[k].get(u) != g)
     return sorted(bad), sorted(set(after) - set(before)), sorted(set(before) - set(after))
-def run_modules(phase, exclude=(), only=None):
+def run_modules(phase, exclude=(), only=None, defer_meta=False):
     for n, m, ctx in MODULES_RUN:
         if n in exclude or (only is not None and n not in only):
             continue
-        fn = getattr(m, phase, None)
+        module_phase = 'carets' if defer_meta and phase == 'post' and n == 'meta' else phase
+        fn = getattr(m, module_phase, None)
         if not callable(fn): continue
         # In any phase a module may add glyphs and change its own, but no other glyph
         # (build.py's or another module's) unless it lists it in GLYPH_OVERRIDE, and
@@ -2675,7 +2676,7 @@ if not 0.85 <= _latin_width <= 1:
     sys.exit('LATIN_WIDTH must be a number between 0.85 and 1')
 if _latin_width != 1:
     # Finish construction, kerning, and GDEF before the cross-family transform.
-    run_modules('post', exclude=('meta',))
+    run_modules('post', defer_meta=True)
     import latin_width
     _width_report = latin_width.apply(font, _latin_width)
     glyf, hmtx = font['glyf'], font['hmtx']

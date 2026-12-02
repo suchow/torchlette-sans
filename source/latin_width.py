@@ -478,9 +478,11 @@ def adjust_carets(control, trial, changed):
     if carets is None:
         return 0
     count = 0
-    for name, record in zip(carets.Coverage.glyphs, carets.LigGlyph):
+    for glyph_index, (name, record) in enumerate(zip(carets.Coverage.glyphs, carets.LigGlyph)):
         if name not in changed:
             continue
+        record = copy.deepcopy(record)
+        carets.LigGlyph[glyph_index] = record
         before, after = control['hmtx'][name][0], trial['hmtx'][name][0]
         if before <= 0 or after <= len(record.CaretValue):
             raise ValueError(f'Cannot fit ligature carets: {name}')
