@@ -279,6 +279,11 @@ def _math_only(font):
     return named - seen
 
 
+def carets(ctx):
+    """Populate normal-order carets before an optional width transform."""
+    return _carets(ctx)
+
+
 def post(ctx):
     from fontTools.otlLib.maxContextCalc import maxCtxFont
     font, style = ctx.font, ctx.STYLE

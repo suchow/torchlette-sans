@@ -54,7 +54,9 @@ VF_DEP := $(wildcard mulish/*.ttf)
 REF_DEP := $(wildcard commissioner/*.ttf notosans/*.ttf notosansmath/*.ttf notosansmath/OFL.txt)
 NORMAL_HELPER_DEPS := $(sort $(wildcard modules/_*.py mathitalic_references.py))
 
+LATIN_WIDTH ?= 1
 BUILD_DIR := build
+WIDTH_STAMP := $(BUILD_DIR)/.latin-width
 WEB_DIR   := $(BUILD_DIR)/web
 RELEASE_DIR := ../fonts
 DIST_DIR    := $(BUILD_DIR)/dist
@@ -187,7 +189,7 @@ endif
 MATHITALIC_REF_MODULES := $(filter-out mathitalic,$(MODULES_ON))
 MATHITALIC_REF_ARG := $(subst $(space),$(comma),$(strip $(MATHITALIC_REF_MODULES)))
 MATHITALIC_INPUTS := $(BUILD_DIR)/mathitalic-reference-inputs.json
-MATHITALIC_EPOCH := $(shell $(PY) mathitalic_references.py epoch --root . --modules '$(MATHITALIC_REF_ARG)' --record '$(MATHITALIC_INPUTS)')
+MATHITALIC_EPOCH := $(shell LATIN_WIDTH=1 $(PY) mathitalic_references.py epoch --root . --modules '$(MATHITALIC_REF_ARG)' --record '$(MATHITALIC_INPUTS)')
 ifeq ($(strip $(MATHITALIC_EPOCH)),)
 $(error unable to bind mathitalic reference source/config/tool epoch)
 endif
@@ -201,10 +203,10 @@ MATHITALIC_MANIFEST := $(MATHITALIC_REF_DIR)/references.json
 MATHITALIC_ENV := MATHITALIC_REFERENCE_MANIFEST='$(abspath $(MATHITALIC_MANIFEST))' MATHITALIC_SOURCE_EPOCH='$(MATHITALIC_EPOCH)'
 $(MATHITALIC_REF_DIR)/TorchletteSans-%.ttf: build.py $$(call STATIC,$$*) $(MATHITALIC_INPUTS) $(VF_DEP) $(REF_DEP) $(MODULE_FILES) $(NORMAL_HELPER_DEPS)
 	@mkdir -p $(dir $@)
-	MODULES='$(MATHITALIC_REF_ARG)' $(PY) build.py $(call STATIC,$*) $@ $(WGHT_$*) $*
-	$(PY) mathitalic_references.py record-ref --inputs '$(MATHITALIC_INPUTS)' --font '$@' --style '$*' --donor '$(call STATIC,$*)'
+	LATIN_WIDTH=1 MODULES='$(MATHITALIC_REF_ARG)' $(PY) build.py $(call STATIC,$*) $@ $(WGHT_$*) $*
+	LATIN_WIDTH=1 $(PY) mathitalic_references.py record-ref --inputs '$(MATHITALIC_INPUTS)' --font '$@' --style '$*' --donor '$(call STATIC,$*)'
 $(MATHITALIC_MANIFEST): $(MATHITALIC_REFS) FORCE
-	$(PY) mathitalic_references.py manifest --inputs '$(MATHITALIC_INPUTS)' --directory '$(MATHITALIC_REF_DIR)' --styles $(MATHITALIC_REF_STYLES) --output '$@'
+	LATIN_WIDTH=1 $(PY) mathitalic_references.py manifest --inputs '$(MATHITALIC_INPUTS)' --directory '$(MATHITALIC_REF_DIR)' --styles $(MATHITALIC_REF_STYLES) --output '$@'
 $(TTFS): $(MATHITALIC_MANIFEST)
 endif
 endif
@@ -224,13 +226,17 @@ $(BUILD_DIR)/MulishItalic-%.ttf: instance.py $(VF_DEP)
 	@mkdir -p $(BUILD_DIR)
 	$(PY) instance.py "$(VFI)" $* $@
 
+$(WIDTH_STAMP): FORCE
+	@mkdir -p $(BUILD_DIR)
+	@echo '$(LATIN_WIDTH)' | cmp -s - $@ || echo '$(LATIN_WIDTH)' > $@
+
 $(MODULE_STAMP): FORCE
 	@mkdir -p $(BUILD_DIR)
 	@echo '$(MODULES_ON)' | cmp -s - $@ || echo '$(MODULES_ON)' > $@
 
-$(BUILD_DIR)/TorchletteSans-%.ttf: build.py VERSION $$(call STATIC,$$*) $(VF_DEP) $(REF_DEP) $(MODULE_FILES) $(NORMAL_HELPER_DEPS) $(MODULE_STAMP)
-	$(if $(MATHITALIC_ON),$(PY) mathitalic_references.py guard --inputs '$(MATHITALIC_INPUTS)' --manifest '$(MATHITALIC_MANIFEST)' --style '$*',:)
-	$(MATHITALIC_ENV) MODULES='$(MODULES_ARG)' $(PY) build.py $(call STATIC,$*) $@ $(WGHT_$*) $*
+$(BUILD_DIR)/TorchletteSans-%.ttf: build.py VERSION $$(call STATIC,$$*) $(VF_DEP) $(REF_DEP) $(MODULE_FILES) $(NORMAL_HELPER_DEPS) $(MODULE_STAMP) latin_width.py $(WIDTH_STAMP)
+	$(if $(MATHITALIC_ON),LATIN_WIDTH=1 $(PY) mathitalic_references.py guard --inputs '$(MATHITALIC_INPUTS)' --manifest '$(MATHITALIC_MANIFEST)' --style '$*',:)
+	$(MATHITALIC_ENV) LATIN_WIDTH='$(LATIN_WIDTH)' MODULES='$(MODULES_ARG)' $(PY) build.py $(call STATIC,$*) $@ $(WGHT_$*) $*
 
 $(WEB_DIR)/TorchletteSans-%.woff2: $(BUILD_DIR)/TorchletteSans-%.ttf web_features.txt
 	@mkdir -p $(dir $@)
