@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.5.15 (2026-12-06)
+
+- Latin text uses a narrower construction across all fourteen styles, with stem widths preserved. The build setting `LATIN_WIDTH=1` restores the previous width.
+- The two f components sit farther apart in ff, ffi, ffl, and the optional fft ligature.
+- Added a separate Latin A–Z petite-capital alphabet through pcap and c2pc. Accented petite letters, matching figures, and dedicated petite-capital kerning are not included.
+- Completed mathematical script lowercase and added the double-struck lowercase alphabet.
+- Added click letters, barred O and o, turned V and its lowercase form, and an initial set of box-drawing characters.
+
 ## v0.5.14 (2026-11-23)
 
 - Accented Latin letters now have kerning against Cyrillic and Greek capitals, with clearance for accents. Some browsers do not apply kerning across script boundaries.
