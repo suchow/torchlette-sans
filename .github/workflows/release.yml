@@ -1,0 +1,153 @@
+# Torchlette Sans: publish a release from main, built in this run.
+#
+# Dispatched by hand with the tag (vX.Y.Z) and the release notes. The run
+#   1. refuses any ref but main, a tag not of the form vX.Y.Z, a tag that does not
+#      agree with source/VERSION (0.515 is v0.5.15: see source/Makefile, RELEASE_TAG),
+#      a tag that already exists, and a missing specimen PDF for the version;
+#   2. rebuilds the release from the checked-out commit exactly as ci.yml's check job
+#      does on manual runs (make check: a clean rebuild compared byte for byte with
+#      the committed fonts/), on an arm64 Mac for the same reason;
+#   3. zips the rebuilt fonts with make dist (TorchletteSans-vX.Y.Z.zip and SHA256SUMS,
+#      the asset names of earlier releases);
+#   4. creates the tag and the release on that exact commit with GITHUB_TOKEN, so
+#      github-actions[bot] is the author.
+
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, vMAJOR.MINOR.PATCH, agreeing with source/VERSION (for example, v0.5.15 for 0.515)
+        required: true
+        type: string
+      notes:
+        description: Release notes (Markdown), as under the version's heading in CHANGELOG.md
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: torchlette-sans-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-latest
+    timeout-minutes: 150
+    steps:
+      - name: Refuse refs other than main
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CHECKOUT_REF: ${{ github.ref }}
+        run: |
+          if [ "$EVENT_NAME" != "workflow_dispatch" ] || [ "$CHECKOUT_REF" != "refs/heads/main" ]; then
+            echo "::error::Releases are made only by workflow_dispatch on refs/heads/main, not $EVENT_NAME on $CHECKOUT_REF."
+            exit 1
+          fi
+
+      # The token is not left in .git/config: the build steps run third-party tools.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Validate tag, notes, VERSION and specimen
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+        run: |
+          python3 - <<'PYCODE'
+          import os, re
+          from pathlib import Path
+          tag = os.environ['RELEASE_TAG']
+          if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag):
+              raise SystemExit(f'::error::Tag {tag!r} is not of the form vMAJOR.MINOR.PATCH.')
+          if not os.environ['RELEASE_NOTES'].strip():
+              raise SystemExit('::error::The release notes are empty.')
+          # source/Makefile: RELEASE_TAG = v$(sed -E 's/^([0-9]+)\.([0-9])0?([0-9]+)$/\1.\2.\3/' VERSION),
+          # and make dist insists on vN.N.N with a one-digit minor: the first digit after
+          # the point is the minor version, the last two the patch (0.504 is v0.5.4,
+          # 0.510 is v0.5.10, 0.515 is v0.5.15).
+          version = Path('source/VERSION').read_text().strip()
+          m = re.fullmatch(r'([0-9]+)\.([0-9])([0-9]{2})', version)
+          if not m:
+              raise SystemExit(f'::error::source/VERSION is {version!r}, not like 0.515.')
+          expected = f'v{int(m[1])}.{m[2]}.{int(m[3])}'
+          if tag != expected:
+              raise SystemExit(f'::error::Tag {tag} does not agree with source/VERSION {version} (which is {expected}).')
+          specimen = Path(f'specimen/TorchletteSans-{tag}-specimen.pdf')
+          if not specimen.is_file():
+              raise SystemExit(f'::error::{specimen} is not committed; make dist needs it.')
+          print(f'{tag}: source/VERSION {version}, specimen {specimen}')
+          PYCODE
+
+      - name: Refuse a tag that already exists
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set +e
+          git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG"
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo "::error::Tag $RELEASE_TAG already exists."
+            exit 1
+          elif [ "$status" -ne 2 ]; then
+            echo "::error::Could not list the remote tags (git ls-remote exited $status)."
+            exit 1
+          fi
+          # List every release, drafts included; any API failure stops the run here,
+          # so a failed lookup is never read as "no such release".
+          if ! tags=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name'); then
+            echo "::error::Could not list the existing releases."
+            exit 1
+          fi
+          if printf '%s\n' "$tags" | grep -Fqx -- "$RELEASE_TAG"; then
+            echo "::error::A release for $RELEASE_TAG already exists (perhaps a draft)."
+            exit 1
+          fi
+
+      # The build, as in ci.yml's check job on a manual run.
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: source/Makefile
+
+      - name: Rebuild release and compare with fonts/
+        run: |
+          cd source
+          make -j"$(sysctl -n hw.ncpu)" check
+
+      # make dist names the fonts folder in the zip after RELEASE_DIR, so the rebuilt
+      # release is given the name fonts/ that earlier zips have.
+      - name: Package the release download
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/rebuilt"
+          cp -R source/build/release "$RUNNER_TEMP/rebuilt/fonts"
+          cd source
+          make dist RELEASE_DIR="$RUNNER_TEMP/rebuilt/fonts" DIST_DIR="$RUNNER_TEMP/dist"
+          cd "$RUNNER_TEMP/dist"
+          test -f "TorchletteSans-$RELEASE_TAG.zip"
+          shasum -a 256 -c SHA256SUMS
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+        run: |
+          printf '%s\n' "$RELEASE_NOTES" > "$RUNNER_TEMP/notes.md"
+          gh release create "$RELEASE_TAG" \
+            "$RUNNER_TEMP/dist/TorchletteSans-$RELEASE_TAG.zip" \
+            "$RUNNER_TEMP/dist/SHA256SUMS" \
+            --draft --target "$GITHUB_SHA" \
+            --title "Torchlette Sans $RELEASE_TAG" \
+            --notes-file "$RUNNER_TEMP/notes.md"
+          gh release edit "$RELEASE_TAG" --draft=false --latest
